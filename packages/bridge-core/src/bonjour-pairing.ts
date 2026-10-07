@@ -24,8 +24,10 @@ export interface BonjourOptions {
   transport?: string;
   /** Display name shown in discovery browsers. */
   displayName?: string;
-  /** Service type override; default `_clawket-hermes._tcp`. */
+  /** Service type override; default `_hermes._tcp` for the Hermes backend. */
   serviceType?: string;
+  /** URL scheme advertised in the TXT record; default `ws`. */
+  scheme?: string;
   /** How many seconds between mDNS probes; default 5000. */
   probeInterval?: number;
 }
@@ -58,13 +60,27 @@ export function createBonjourAdvertiser(
           txt?: Record<string, string>;
         }) => BonjourService;
       };
-      const type = options.serviceType ?? 'clawket-hermes';
+      const backend = options.backend ?? 'hermes';
+      const type = options.serviceType ?? buildBonjourServiceType(backend);
+      const displayName = options.displayName;
+      const wsPath = (options.wsPath ?? '/v1/hermes/ws').replace(/^\/+/, '');
+      const scheme = (options.scheme ?? 'ws').trim();
+      const tokenQuery = options.token ? `?token=${encodeURIComponent(options.token)}` : '';
+      const bridgeUrl = `${scheme}://${options.host}:${options.port}/${wsPath}${tokenQuery}`;
       const txt: Record<string, string> = {
-        backend: options.backend ?? 'hermes',
-        transport: options.transport ?? 'bonjour',
+        // Client contract — read by HermesKit's NearbyDiscoveryLogic (macOS/iOS)
+        // and apps/mobile/src/services/nearbyDiscovery.ts. Keep these keys stable;
+        // a rename here silently turns discovery into a no-op.
+        scheme,
+        path: wsPath,
+        url: bridgeUrl,
         ...(options.token ? { token: options.token } : {}),
-        ...(options.displayName ? { displayName: options.displayName } : {}),
-        ...(options.wsPath ? { wsPath: options.wsPath } : {}),
+        ...(displayName ? { label: displayName } : {}),
+        // Legacy keys kept so older browsers keep working.
+        backend,
+        transport: options.transport ?? 'bonjour',
+        ...(displayName ? { displayName } : {}),
+        wsPath: options.wsPath ?? '/v1/hermes/ws',
       };
       service = bonjour.publish({
         name: options.displayName
@@ -100,7 +116,11 @@ async function defaultBonjourFactory(): Promise<unknown> {
  */
 export function buildBonjourServiceType(backend: string): string {
   const normalized = backend.toLowerCase().replace(/[^a-z0-9-]/g, '');
-  return `clawket-${normalized}`;
+  // Hermes hosts advertise the documented `_hermes._tcp` type that every
+  // Clawket/Hermes discovery client browses (HermesKit NearbyDiscoveryLogic,
+  // ClawketNearbyDiscoveryModule, nearbyDiscovery.ts). Other backends stay
+  // namespaced so they cannot collide with that contract.
+  return normalized === 'hermes' ? 'hermes' : `clawket-${normalized}`;
 }
 
 /**

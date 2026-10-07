@@ -40,6 +40,11 @@ const args = [
   "ws",
   "--external",
   "qrcode-terminal",
+  // bonjour-service is CJS-only and dynamically requires `os`; bundling it into
+  // the ESM entrypoint throws `Dynamic require of "os" is not supported` at
+  // runtime, which kills the bridge the moment mDNS advertising starts.
+  "--external",
+  "bonjour-service",
   `--define.process.env.CLAWKET_PACKAGE_DEFAULT_REGISTRY_URL=${JSON.stringify(packagedRegistryUrl)}`,
   `--define.process.env.CLAWKET_PACKAGE_DEFAULT_REGISTRY_FALLBACK_URL=${JSON.stringify(packagedRegistryFallbackUrl)}`,
 ];

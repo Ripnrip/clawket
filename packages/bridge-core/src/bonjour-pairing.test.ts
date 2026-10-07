@@ -64,13 +64,19 @@ describe('bonjour-pairing', () => {
     expect(published).toHaveLength(1);
     const [record] = published;
     expect(record.name).toBe('Studio Bridge @ 192.168.1.42:4319');
-    expect(record.type).toBe('clawket-hermes');
+    expect(record.type).toBe('hermes');
     expect(record.port).toBe(4319);
     expect(record.host).toBe('192.168.1.42');
     expect(record.txt).toMatchObject({
+      // Client contract keys.
+      scheme: 'ws',
+      path: 'v1/hermes/ws',
+      url: 'ws://192.168.1.42:4319/v1/hermes/ws?token=binarybros-hermes-clawket-2026',
+      token: 'binarybros-hermes-clawket-2026',
+      label: 'Studio Bridge',
+      // Legacy keys.
       backend: 'hermes',
       transport: 'local',
-      token: 'binarybros-hermes-clawket-2026',
       displayName: 'Studio Bridge',
       wsPath: '/v1/hermes/ws',
     });
@@ -96,7 +102,7 @@ describe('bonjour-pairing', () => {
   });
 
   it('builds a sanitized Bonjour service type for any backend', () => {
-    expect(buildBonjourServiceType('hermes')).toBe('clawket-hermes');
+    expect(buildBonjourServiceType('hermes')).toBe('hermes');
     expect(buildBonjourServiceType('openclaw')).toBe('clawket-openclaw');
     expect(buildBonjourServiceType('AgentZero')).toBe('clawket-agentzero');
   });

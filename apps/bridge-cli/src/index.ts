@@ -55,6 +55,8 @@ import {
   writeServiceState,
   isPairingTransport,
   type PairingTransport,
+  buildPhonePairingUrls,
+  detectTailscaleMagicDns,
 } from '@clawket/bridge-core';
 import {
   BridgeRuntime,
@@ -304,6 +306,12 @@ type HermesBridgeCliConfig = {
   port: number;
   host: string;
   apiBaseUrl: string;
+  /**
+   * Persisted mDNS advertising preference. Lets a service/launchd job enable
+   * `_hermes._tcp` discovery without carrying the `--advertise-bonjour` flag
+   * in its program arguments.
+   */
+  advertiseBonjour?: boolean;
 };
 
 type HermesBridgeRuntimeOptions = {
@@ -589,7 +597,7 @@ async function handleHermesCommand(args: string[], jsonOutput: boolean): Promise
     const port = Number(readFlag(subArgs, '--port') ?? saved?.port ?? '4319');
     const apiBaseUrl = readFlag(subArgs, '--api-url') ?? saved?.apiBaseUrl ?? 'http://127.0.0.1:8642';
     const token = readFlag(subArgs, '--token') ?? process.env.CLAWKET_HERMES_BRIDGE_TOKEN ?? saved?.token ?? randomUUID();
-    const advertiseBonjour = hasFlag(subArgs, '--advertise-bonjour');
+    const advertiseBonjour = hasFlag(subArgs, '--advertise-bonjour') || saved?.advertiseBonjour === true;
     const bridge = await startHermesBridgeRuntime({
       host,
       port,
@@ -637,7 +645,7 @@ async function handleHermesCommand(args: string[], jsonOutput: boolean): Promise
     const apiBaseUrl = readFlag(subArgs, '--api-url') ?? saved?.apiBaseUrl ?? 'http://127.0.0.1:8642';
     const token = readFlag(subArgs, '--token') ?? process.env.CLAWKET_HERMES_BRIDGE_TOKEN ?? saved?.token ?? randomUUID();
     const transport = readPairingTransportFlag(subArgs) ?? 'local';
-    const advertiseBonjour = hasFlag(subArgs, '--advertise-bonjour') || transport === 'bonjour';
+    const advertiseBonjour = hasFlag(subArgs, '--advertise-bonjour') || transport === 'bonjour' || saved?.advertiseBonjour === true;
     const publicHost = readFlag(subArgs, '--public-host') ?? detectHostForTransport(transport);
     if (!publicHost) {
       throw new Error(`Failed to determine a ${transport} IP address for Hermes dev pairing. Pass --public-host explicitly.`);
@@ -1350,6 +1358,7 @@ async function startHermesBridgeRuntime(options: HermesBridgeRuntimeOptions): Pr
     host,
     port,
     apiBaseUrl,
+    apiKey: process.env.API_SERVER_KEY ?? null,
     bridgeToken: token,
     startHermesIfNeeded,
     onLog: (line) => {
@@ -1376,8 +1385,6 @@ async function buildHermesLocalPairing(options: {
   transport?: PairingTransport;
   qrFile: string | null;
 }): Promise<HermesLocalPairingResult> {
-  const bridgeHttpUrl = `http://${options.publicHost}:${options.port}`;
-  const bridgeWsUrl = buildHermesBridgeWsUrl(options.publicHost, options.port, options.token);
   const transport = (
     options.transport === 'tailscale'
     || options.transport === 'bonjour'
@@ -1385,6 +1392,18 @@ async function buildHermesLocalPairing(options: {
   )
     ? options.transport
     : 'local';
+  const magicDns = transport === 'tailscale' ? detectTailscaleMagicDns() : null;
+  const httpsPort = transport === 'tailscale' ? probeTailscaleHttpsPort(magicDns, options.publicHost) : null;
+  const urls = buildPhonePairingUrls({
+    transport,
+    publicHost: options.publicHost,
+    port: options.port,
+    token: options.token,
+    magicDns,
+    httpsPort,
+  });
+  const bridgeHttpUrl = urls.httpUrl;
+  const bridgeWsUrl = urls.wsUrl;
   const qrPayload = buildHermesLocalPairingQrPayload({
     bridgeHttpUrl,
     bridgeWsUrl,
@@ -1406,6 +1425,22 @@ async function buildHermesLocalPairing(options: {
     deepLink,
     qrImagePath,
   };
+}
+
+function probeTailscaleHttpsPort(magicDns: string | null, fallbackHost: string): number | null {
+  const raw = process.env.HERMES_TAILSCALE_HTTPS_PORT;
+  if (raw === '0' || raw === 'off') return null;
+  const port = Number(raw || '8644');
+  if (!Number.isFinite(port) || port <= 0) return null;
+  const host = (magicDns || fallbackHost).replace(/\.$/, '');
+  try {
+    execFileSync('curl', ['-sfk', '--max-time', '2', `https://${host}:${port}/health`], {
+      stdio: 'ignore',
+    });
+    return port;
+  } catch {
+    return null;
+  }
 }
 
 async function shareHermesPairingViaAirdrop(options: {
@@ -2389,6 +2424,7 @@ function readHermesBridgeCliConfig(): HermesBridgeCliConfig | null {
       port: parsed.port,
       host: parsed.host,
       apiBaseUrl: parsed.apiBaseUrl,
+      ...(parsed.advertiseBonjour === true ? { advertiseBonjour: true } : {}),
     };
   } catch {
     return null;
@@ -2397,7 +2433,15 @@ function readHermesBridgeCliConfig(): HermesBridgeCliConfig | null {
 
 function writeHermesBridgeCliConfig(config: HermesBridgeCliConfig): void {
   mkdirSync(join(homedir(), '.clawket'), { recursive: true });
-  writeFileSync(getHermesBridgeConfigPath(), JSON.stringify(config, null, 2) + '\n', 'utf8');
+  // Preserve a persisted advertising preference: most writers build the config
+  // fresh from CLI flags and would otherwise silently drop it on every start.
+  const existing = readHermesBridgeCliConfig();
+  const advertiseBonjour = config.advertiseBonjour ?? existing?.advertiseBonjour;
+  const payload: HermesBridgeCliConfig = {
+    ...config,
+    ...(advertiseBonjour ? { advertiseBonjour: true } : {}),
+  };
+  writeFileSync(getHermesBridgeConfigPath(), JSON.stringify(payload, null, 2) + '\n', 'utf8');
 }
 
 function deleteHermesBridgeCliConfig(): void {
