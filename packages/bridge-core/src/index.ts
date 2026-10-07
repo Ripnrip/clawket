@@ -1,5 +1,6 @@
 export * from './bonjour-pairing.js';
 export * from './config.js';
+export * from './hermes-discovery-contract.js';
 export * from './hermes-relay.js';
 export * from './multipeer-pairing.js';
 export * from './pairing.js';

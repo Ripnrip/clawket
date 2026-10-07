@@ -1,5 +1,10 @@
 import type { EventEmitter } from 'node:events';
 
+import {
+  HERMES_DISCOVERY_SERVICE_TYPE,
+  validateHermesDiscoveryTxt,
+} from './hermes-discovery-contract.js';
+
 export interface BonjourService {
   name: string;
   type: string;
@@ -64,13 +69,15 @@ export function createBonjourAdvertiser(
       const type = options.serviceType ?? buildBonjourServiceType(backend);
       const displayName = options.displayName;
       const wsPath = (options.wsPath ?? '/v1/hermes/ws').replace(/^\/+/, '');
-      const scheme = (options.scheme ?? 'ws').trim();
+      const scheme = (options.scheme?.trim() || 'ws') as string;
       const tokenQuery = options.token ? `?token=${encodeURIComponent(options.token)}` : '';
       const bridgeUrl = `${scheme}://${options.host}:${options.port}/${wsPath}${tokenQuery}`;
       const txt: Record<string, string> = {
-        // Client contract — read by HermesKit's NearbyDiscoveryLogic (macOS/iOS)
-        // and apps/mobile/src/services/nearbyDiscovery.ts. Keep these keys stable;
-        // a rename here silently turns discovery into a no-op.
+        // Client contract — see hermes-discovery-contract.ts. These keys are
+        // validated by hermes-discovery-contract.test.ts and read by
+        // HermesKit's NearbyDiscoveryLogic (macOS/iOS) and
+        // apps/mobile/src/services/nearbyDiscovery.ts. A rename here silently
+        // turns discovery into a no-op, which is why the conformance test exists.
         scheme,
         path: wsPath,
         url: bridgeUrl,
@@ -82,6 +89,15 @@ export function createBonjourAdvertiser(
         ...(displayName ? { displayName } : {}),
         wsPath: options.wsPath ?? '/v1/hermes/ws',
       };
+      // Self-police the published contract: if this ever fails, the host is
+      // advertising something clients will not understand. The conformance test
+      // in hermes-discovery-contract.test.ts asserts this stays green.
+      const contract = validateHermesDiscoveryTxt(txt);
+      if (!contract.ok) {
+        console.warn(
+          `[bonjour] advertisement violates the Hermes discovery contract: ${contract.errors.join('; ')}`,
+        );
+      }
       service = bonjour.publish({
         name: options.displayName
           ? `${options.displayName} @ ${options.host}:${options.port}`
@@ -120,7 +136,7 @@ export function buildBonjourServiceType(backend: string): string {
   // Clawket/Hermes discovery client browses (HermesKit NearbyDiscoveryLogic,
   // ClawketNearbyDiscoveryModule, nearbyDiscovery.ts). Other backends stay
   // namespaced so they cannot collide with that contract.
-  return normalized === 'hermes' ? 'hermes' : `clawket-${normalized}`;
+  return normalized === 'hermes' ? HERMES_DISCOVERY_SERVICE_TYPE : `clawket-${normalized}`;
 }
 
 /**
