@@ -6,6 +6,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import WebSocket, { WebSocketServer } from 'ws';
+import { CaptureInbox, createDefaultCaptureInboxStorage } from './capture-inbox.js';
 
 const DEFAULT_HERMES_API_BASE_URL = 'http://127.0.0.1:8642';
 const DEFAULT_HERMES_API_HEALTH_PATH = '/health';
@@ -546,6 +547,7 @@ export type HermesLocalBridgeOptions = {
   hermesCommand?: string;
   hermesSourcePath?: string;
   hermesHomePath?: string;
+  captureInboxRoot?: string;
   keepSpawnedHermesGatewayAliveOnStop?: boolean;
   onLog?: (line: string) => void;
   onStatus?: (snapshot: HermesLocalBridgeSnapshot) => void;
@@ -563,6 +565,7 @@ export class HermesLocalBridge {
   private readonly hermesPythonPath: string;
   private readonly sessionStore: HermesBridgeSessionStore;
   private readonly usageLedger: HermesUsageLedgerStore;
+  private readonly captureInbox: CaptureInbox;
   private readonly clients = new Set<HermesLocalBridgeClient>();
   private readonly activeRuns = new Map<string, HermesActiveRun>();
   private readonly snapshot: HermesLocalBridgeSnapshot;
@@ -588,6 +591,7 @@ export class HermesLocalBridge {
     this.hermesPythonPath = resolveHermesPythonPath(this.hermesSourcePath);
     this.sessionStore = new HermesBridgeSessionStore(options.sessionStorePath ?? SESSION_STORE_PATH);
     this.usageLedger = new HermesUsageLedgerStore(options.usageLedgerPath ?? USAGE_LEDGER_PATH);
+    this.captureInbox = new CaptureInbox(createDefaultCaptureInboxStorage(options.captureInboxRoot));
     this.snapshot = {
       running: false,
       prewarmComplete: false,
@@ -1177,6 +1181,10 @@ export class HermesLocalBridge {
         return {
           output: this.getHermesCronOutput(readString(payload.jobId), readString(payload.fileName)),
         };
+      case 'capture.push':
+        return this.captureInbox.push(payload);
+      case 'capture.list':
+        return this.captureInbox.list(payload);
       default:
         throw new Error(`Unsupported Hermes bridge method: ${method}`);
     }

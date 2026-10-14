@@ -16,6 +16,8 @@ import { useAppContext } from '../../contexts/AppContext';
 import { pickAvatarImage, saveAgentAvatar, removeAgentAvatar, buildAvatarKey, readAgentAvatar } from '../../services/agent-avatar';
 import { scheduleAutomaticAppReview } from '../../services/auto-app-review';
 import { finishHermesConnectTrace, markHermesConnectTrace } from '../../services/hermes-connect-debug';
+import { enqueueCapture } from '../../services/capture-store';
+import { useCaptureSync } from '../../hooks/useCaptureSync';
 import { useShareIntent } from '../../hooks/useShareIntent';
 import { useChatGatewaySwitcher } from '../../hooks/useChatGatewaySwitcher';
 import { useProPaywall } from '../../contexts/ProPaywallContext';
@@ -128,6 +130,20 @@ export function ChatScreenLayout({ controller, insets, onOpenSidebar, onAddGatew
   const isFocused = useIsFocused();
   const { activeGatewayConfigId, currentAgentId, agentAvatars, setAgentAvatars, agents, gateway, gatewayEpoch, showModelUsage, chatFontSize, chatAppearance, config, isMultiAgent, switchAgent, debugMode, onSaved } = useAppContext();
   const backendCapabilities = useMemo(() => getGatewayBackendCapabilities(config), [config]);
+  // Durable Capture queue: flush pending captures to the Mac inbox whenever
+  // the gateway connection is ready (HAB-1040).
+  useCaptureSync();
+  const handleCaptureInput = useCallback(async () => {
+    const text = controller.input.trim();
+    if (!text) return;
+    try {
+      await enqueueCapture({ text });
+      controller.setInput('');
+    } catch {
+      // Capture is best-effort in the UI layer; enqueue failures keep the
+      // input intact so nothing is lost.
+    }
+  }, [controller.input, controller.setInput]);
   const [avatarModalVisible, setAvatarModalVisible] = useState(false);
   const [agentActivityVisible, setAgentActivityVisible] = useState(false);
   const currentAgent = agents.find((a) => a.id === currentAgentId);
@@ -614,6 +630,7 @@ export function ChatScreenLayout({ controller, insets, onOpenSidebar, onAddGatew
             onChangeText={controller.setInput}
             onChooseFile={controller.pickFile}
             onCommandPress={controller.openSlashMenu}
+            onCapture={handleCaptureInput}
             onFocus={handleComposerFocus}
             onModelPress={() => controller.openModelPicker()}
             onPickImage={controller.pickImage}

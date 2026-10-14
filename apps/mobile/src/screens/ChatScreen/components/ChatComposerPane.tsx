@@ -31,6 +31,7 @@ type Props = {
   onCommandPress: () => void;
   onFocus: () => void;
   onSkillPress?: () => void;
+  onCapture?: () => void | Promise<void>;
   onModelPress?: () => void;
   onPickImage: () => void | Promise<void>;
   onWebSearchPress?: () => void;
@@ -70,6 +71,7 @@ export function ChatComposerPane({
   onCommandPress,
   onFocus,
   onSkillPress,
+  onCapture,
   onModelPress,
   onPickImage,
   onWebSearchPress,
@@ -121,6 +123,7 @@ export function ChatComposerPane({
           onChooseFile={onChooseFile}
           onCommandPress={onCommandPress}
           onSkillPress={onSkillPress}
+          onCapture={onCapture}
           attachDisabled={!inputEditable}
           skillDisabled={!inputEditable}
           commandDisabled={isConnecting || isSending}

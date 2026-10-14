@@ -26,7 +26,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { Brain, Lightbulb, MessageSquareText, Mic, Orbit, Paperclip, TerminalSquare, Wrench } from 'lucide-react-native';
+import { Bookmark, Brain, Lightbulb, MessageSquareText, Mic, Orbit, Paperclip, TerminalSquare, Wrench } from 'lucide-react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useAppContext } from '../../contexts/AppContext';
 import { useAppTheme } from '../../theme';
@@ -51,6 +51,12 @@ type Props = {
   canSend: boolean;
   onChangeText: (value: string) => void;
   onSend: () => void;
+  /**
+   * When provided, shows a Capture button that saves the current input to the
+   * durable device-owned capture queue (synced to the Mac inbox later) instead
+   * of sending it. Works offline by design.
+   */
+  onCapture?: () => void | Promise<void>;
   onPickImage: () => void | Promise<void>;
   onTakePhoto: () => void | Promise<void>;
   onChooseFile: () => void | Promise<void>;
@@ -98,7 +104,7 @@ function SendArrowGlyph({ color }: { color: string }): React.JSX.Element {
   );
 }
 
-export function ChatComposer({ value, placeholder, animatedPlaceholder = false, editable, canSend, onChangeText, onSend, onPickImage, onTakePhoto, onChooseFile, onCommandPress, onSkillPress, attachDisabled, skillDisabled = false, commandDisabled = false, thinkingLevel, thinkingLevelOptions, onSelectThinkingLevel, modelLabel, onModelPress, onWebSearchPress, onPromptPress, isSending = false, onAbort, bottomPadding, bottomOffset, composerRef, onFocus, onBlur, onVoiceInputPress, showVoiceInput = false, voiceInputActive = false, voiceInputDisabled = false, voiceInputLevel = 0, leadingActionsGap = Space.xs }: Props): React.JSX.Element {
+export function ChatComposer({ value, placeholder, animatedPlaceholder = false, editable, canSend, onChangeText, onSend, onCapture, onPickImage, onTakePhoto, onChooseFile, onCommandPress, onSkillPress, attachDisabled, skillDisabled = false, commandDisabled = false, thinkingLevel, thinkingLevelOptions, onSelectThinkingLevel, modelLabel, onModelPress, onWebSearchPress, onPromptPress, isSending = false, onAbort, bottomPadding, bottomOffset, composerRef, onFocus, onBlur, onVoiceInputPress, showVoiceInput = false, voiceInputActive = false, voiceInputDisabled = false, voiceInputLevel = 0, leadingActionsGap = Space.xs }: Props): React.JSX.Element {
   const inputRef = useRef<TextInput>(null);
   const inputContentHeightRef = useRef(0);
   const scrollFrameRef = useRef<number | null>(null);
@@ -388,6 +394,26 @@ export function ChatComposer({ value, placeholder, animatedPlaceholder = false, 
     )
   ) : null;
 
+  const captureDisabled = !value.trim();
+
+  const captureButton = onCapture ? (
+    <Pressable
+      accessibilityLabel="Capture to inbox"
+      onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); void onCapture(); }}
+      disabled={captureDisabled}
+      style={({ pressed }) => [
+        styles.attachButtonTrigger,
+        pressed && !captureDisabled && styles.skillButtonPressed,
+      ]}
+    >
+      <Bookmark
+        size={20}
+        color={captureDisabled ? colors.textSubtle : colors.text}
+        strokeWidth={2}
+      />
+    </Pressable>
+  ) : null;
+
   const inputField = (
     <View style={[styles.inputWrap, wallpaperActive && styles.inputWrapWallpaper]}>
       {wallpaperActive && (
@@ -478,6 +504,7 @@ export function ChatComposer({ value, placeholder, animatedPlaceholder = false, 
       <View style={[styles.leadingActionsRow, { gap: leadingActionsGap }]}>
         {attachButton}
         {skillButton}
+        {captureButton}
       </View>
       {inputField}
       {voiceButton}
