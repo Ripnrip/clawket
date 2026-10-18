@@ -63,7 +63,7 @@ export const PAIRING_TRANSPORT_OPTIONS: readonly PairingTransportOption[] = [
   {
     id: 'tailscale',
     label: 'Tailscale',
-    description: 'Same tailnet, any network. Run pair with --transport tailscale on the host.',
+    description: 'Same tailnet. Host MagicDNS: https://studio.capybara-loggerhead.ts.net/clawket — or run pair --transport tailscale.',
     pairCommand: 'clawket hermes pair local --transport tailscale',
     lottie: lottieTailscale,
     persistent: true,
