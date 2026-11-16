@@ -1075,6 +1075,47 @@ export class HermesLocalBridge {
       return;
     }
 
+    // Fallback: proxy unmatched /api/* to the local Hermes dashboard (9119).
+    // The Hermes App's Settings/Skills/Tools tabs speak the dashboard REST API;
+    // the dashboard shares the bridge token via HERMES_DASHBOARD_SESSION_TOKEN,
+    // so headers pass through unchanged. Toggles (PUT/POST) also flow through.
+    if (pathname.startsWith('/api/')) {
+      const headerToken = String(req.headers['x-hermes-session-token'] ?? '').trim();
+      if (!this.isAuthorized(req.url) && headerToken !== this.bridgeToken) {
+        this.writeJson(res, 401, { error: { code: 'unauthorized', message: 'Missing or invalid bridge token.' } });
+        return;
+      }
+      try {
+        const upstream = new URL(req.url ?? '/', 'http://127.0.0.1:9119');
+        const headers: Record<string, string> = {};
+        for (const name of ['content-type', 'x-hermes-session-token', 'authorization']) {
+          const value = req.headers[name];
+          if (typeof value === 'string' && value.trim()) headers[name] = value;
+        }
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk as Buffer);
+        const body = chunks.length ? Buffer.concat(chunks) : undefined;
+        const upstreamRes = await fetch(upstream, {
+          method: req.method,
+          headers,
+          body: ['GET', 'HEAD'].includes(req.method ?? 'GET') ? undefined : body,
+        });
+        const payload = Buffer.from(await upstreamRes.arrayBuffer());
+        res.statusCode = upstreamRes.status;
+        const contentType = upstreamRes.headers.get('content-type');
+        if (contentType) res.setHeader('content-type', contentType);
+        res.end(payload);
+      } catch (error) {
+        this.writeJson(res, 502, {
+          error: {
+            code: 'dashboard_unreachable',
+            message: `Hermes dashboard proxy failed: ${error instanceof Error ? error.message : String(error)}`,
+          },
+        });
+      }
+      return;
+    }
+
     this.writeJson(res, 404, {
       error: {
         code: 'not_found',
