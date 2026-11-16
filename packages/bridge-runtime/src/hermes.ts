@@ -553,6 +553,48 @@ export type HermesLocalBridgeOptions = {
   onStatus?: (snapshot: HermesLocalBridgeSnapshot) => void;
 };
 
+function resolveHermesApiKey(explicit: string | null | undefined, hermesHomePath: string): string | null {
+  const fromOption = explicit?.trim();
+  if (fromOption) {
+    return fromOption;
+  }
+  const fromEnv = process.env.API_SERVER_KEY?.trim();
+  if (fromEnv) {
+    return fromEnv;
+  }
+  return readApiServerKeyFromDotenv(join(hermesHomePath, '.env'));
+}
+
+function readApiServerKeyFromDotenv(envPath: string): string | null {
+  if (!existsSync(envPath)) {
+    return null;
+  }
+  try {
+    const text = readFileSync(envPath, 'utf8');
+    for (const rawLine of text.split('\n')) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) {
+        continue;
+      }
+      const match = line.match(/^API_SERVER_KEY\s*=\s*(.*)$/);
+      if (!match) {
+        continue;
+      }
+      let value = match[1].trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"'))
+        || (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+      return value || null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export class HermesLocalBridge {
   private readonly host: string;
   private readonly port: number;
@@ -583,11 +625,11 @@ export class HermesLocalBridge {
     this.host = normalizeHost(options.host);
     this.port = normalizePort(options.port);
     this.apiBaseUrl = normalizeHttpBase(options.apiBaseUrl ?? DEFAULT_HERMES_API_BASE_URL);
-    this.apiKey = options.apiKey?.trim() || null;
     this.bridgeToken = options.bridgeToken?.trim() || randomUUID();
     this.displayName = options.displayName?.trim() || DEFAULT_AGENT_NAME;
     this.hermesSourcePath = options.hermesSourcePath?.trim() || DEFAULT_HERMES_SOURCE_PATH;
     this.hermesHomePath = options.hermesHomePath?.trim() || DEFAULT_HERMES_HOME_PATH;
+    this.apiKey = resolveHermesApiKey(options.apiKey, this.hermesHomePath);
     this.hermesPythonPath = resolveHermesPythonPath(this.hermesSourcePath);
     this.sessionStore = new HermesBridgeSessionStore(options.sessionStorePath ?? SESSION_STORE_PATH);
     this.usageLedger = new HermesUsageLedgerStore(options.usageLedgerPath ?? USAGE_LEDGER_PATH);
@@ -646,7 +688,15 @@ export class HermesLocalBridge {
 
     this.httpServer.on('upgrade', (req, socket, head) => {
       const pathname = readRequestPathname(req.url);
-      if (pathname !== '/v1/hermes/ws') {
+      // Hermes App manual Save&Connect defaults webSocketPath to /api/ws
+      // (dashboard). Accept those aliases so hotel/tailnet pairing works
+      // without requiring a pairing QR that sets /v1/hermes/ws.
+      const allowedWsPaths = new Set([
+        '/v1/hermes/ws',
+        '/api/ws',
+        '/dashboard/api/ws',
+      ]);
+      if (!allowedWsPaths.has(pathname)) {
         socket.destroy();
         return;
       }
@@ -761,7 +811,9 @@ export class HermesLocalBridge {
         result: 'warm',
         elapsedMs: Date.now() - startedAt,
       });
-      this.log(`reusing Hermes API already running at ${this.apiBaseUrl}`);
+      this.log(
+        `reusing Hermes API already running at ${this.apiBaseUrl} (api key ${this.apiKey ? 'present' : 'MISSING — /v1/runs will 401'})`,
+      );
       return true;
     }
 
@@ -805,6 +857,7 @@ export class HermesLocalBridge {
       API_SERVER_ENABLED: '1',
       API_SERVER_HOST: extractHostname(this.apiBaseUrl),
       API_SERVER_PORT: String(extractPort(this.apiBaseUrl)),
+      ...(this.apiKey ? { API_SERVER_KEY: this.apiKey } : {}),
     };
     // Strip the bridge token before inheriting env into hermes gateway.
     // Hermes does not need it, and we keep its blast radius minimal.
@@ -910,6 +963,115 @@ export class HermesLocalBridge {
         hermesApiBaseUrl: this.apiBaseUrl,
         hermesApiReachable: reachable,
       });
+      return;
+    }
+
+    // Hermes App Save & Connect probes dashboard `/api/status` first. Older
+    // TF builds surface the raw 404 body and never fall back to /health.
+    // Serve a StatusResponse-shaped payload so hotel/tailnet pairing works
+    // without a phone rebuild. Root `/` gets the same shape for manual curls.
+    if (req.method === 'GET' && (pathname === '/api/status' || pathname === '/' || pathname === '/api/health')) {
+      const reachable = await probeHermesApi(this.apiBaseUrl, this.apiKey);
+      const status = reachable ? 'ok' : 'degraded';
+      this.writeJson(res, 200, {
+        ok: true,
+        running: this.snapshot.running,
+        prewarmComplete: this.snapshot.prewarmComplete,
+        status,
+        bridgeUrl: this.snapshot.bridgeUrl,
+        wsPath: '/v1/hermes/ws',
+        hermesApiBaseUrl: this.apiBaseUrl,
+        hermesApiReachable: reachable,
+        // HermesAPI.StatusResponse fields (dashboard parity)
+        version: status,
+        hermesHome: '',
+        configPath: '',
+        activeSessions: this.snapshot.clientCount ?? 0,
+        gatewayRunning: this.snapshot.running && reachable,
+        gatewayState: status,
+        releaseDate: '',
+      });
+      return;
+    }
+
+    // Hermes App Usage tab: REST GET /api/analytics/usage?days=N. The app sends
+    // its token via X-Hermes-Session-Token; curl probes may use ?token=.
+    if (req.method === 'GET' && pathname === '/api/analytics/usage') {
+      const headerToken = String(req.headers['x-hermes-session-token'] ?? '').trim();
+      if (!this.isAuthorized(req.url) && headerToken !== this.bridgeToken) {
+        this.writeJson(res, 401, { error: { code: 'unauthorized', message: 'Missing or invalid bridge token.' } });
+        return;
+      }
+      const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
+      const days = Math.max(1, Math.min(365, Number(query.get('days') ?? 30) || 30));
+      const fmt = (d: Date) => {
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+      };
+      const end = new Date();
+      const start = new Date(end.getTime() - (days - 1) * 86_400_000);
+      try {
+        const bundle = this.readHermesUsageBundle({ startDate: fmt(start), endDate: fmt(end) });
+        const sessions = Array.isArray(bundle.usageResult.sessions) ? bundle.usageResult.sessions : [];
+        const totals = bundle.usageResult.totals;
+        const aggregates = bundle.usageResult.aggregates ?? {
+          messages: { total: 0, user: 0, assistant: 0, toolCalls: 0, toolResults: 0, errors: 0 },
+          tools: { totalCalls: 0, uniqueTools: 0, tools: [] },
+          byModel: [],
+          byProvider: [],
+          byAgent: [],
+          byChannel: [],
+          daily: [],
+        };
+
+        // Session-per-day buckets from each session's updatedAt (ended||started).
+        const perDay = new Map<string, number>();
+        for (const session of sessions) {
+          const ms = Number(session.updatedAt ?? 0);
+          if (!ms) continue;
+          const key = fmt(new Date(ms));
+          perDay.set(key, (perDay.get(key) ?? 0) + 1);
+        }
+        const dailyRaw = Array.isArray(aggregates.daily) ? aggregates.daily : [];
+        const daily = dailyRaw.map((entry) => {
+          const day = String(entry.date ?? '');
+          return {
+            day,
+            sessions: perDay.get(day) ?? 0,
+            api_calls: Number(entry.toolCalls ?? 0),
+            input_tokens: 0,
+            output_tokens: 0,
+            estimated_cost: Number(entry.cost ?? 0),
+          };
+        });
+        const byModel = (Array.isArray(aggregates.byModel) ? aggregates.byModel : []).map((entry) => ({
+          model: String(entry.model ?? 'unknown'),
+          sessions: Number(entry.count ?? 0),
+          api_calls: 0,
+          input_tokens: Number(entry.totals?.input ?? 0),
+          output_tokens: Number(entry.totals?.output ?? 0),
+          estimated_cost: Number(entry.totals?.totalCost ?? 0),
+        }));
+        this.writeJson(res, 200, {
+          period_days: days,
+          totals: {
+            total_sessions: sessions.length,
+            total_estimated_cost: Number(totals?.totalCost ?? 0),
+            total_actual_cost: Number(totals?.totalCost ?? 0),
+            total_api_calls: Number(aggregates.tools?.totalCalls ?? 0),
+            total_input: Number(totals?.input ?? 0),
+            total_output: Number(totals?.output ?? 0),
+          },
+          daily,
+          by_model: byModel,
+        });
+      } catch (error) {
+        this.writeJson(res, 500, {
+          error: { code: 'analytics_failed', message: error instanceof Error ? error.message : String(error) },
+        });
+      }
       return;
     }
 
