@@ -1116,6 +1116,62 @@ export class HermesLocalBridge {
       return;
     }
 
+    // Native Hermes agent apps (ios-hermes-agent) speak the gateway's
+    // OpenAI-compatible /v1/* API (v1/health, v1/skills, v1/chat/completions)
+    // with bearer auth. The gateway is loopback-only and uses its own
+    // API_SERVER_KEY, so proxy /v1/* through this TLS bridge: the client
+    // authenticates with the bridge token, and the host substitutes the
+    // gateway key (read from ~/.hermes/.env at bridge start). This keeps the
+    // gateway key off the phone and mirrors the /api/* dashboard proxy.
+    if (pathname.startsWith('/v1/')) {
+      const headerToken = String(req.headers['x-hermes-session-token'] ?? '').trim();
+      const bearer = String(req.headers['authorization'] ?? '').replace(/^Bearer\s+/i, '').trim();
+      if (!this.isAuthorized(req.url) && headerToken !== this.bridgeToken && bearer !== this.bridgeToken) {
+        this.writeJson(res, 401, { error: { code: 'unauthorized', message: 'Missing or invalid bridge token.' } });
+        return;
+      }
+      if (!this.apiKey) {
+        this.writeJson(res, 500, { error: { code: 'gateway_key_missing', message: 'Gateway API_SERVER_KEY is not configured on the host.' } });
+        return;
+      }
+      try {
+        const upstream = new URL(req.url ?? '/', 'http://127.0.0.1:8642');
+        const headers: Record<string, string> = {
+          authorization: `Bearer ${this.apiKey}`,
+        };
+        const contentType = req.headers['content-type'];
+        if (typeof contentType === 'string' && contentType.trim()) headers['content-type'] = contentType;
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk as Buffer);
+        const body = chunks.length ? Buffer.concat(chunks) : undefined;
+        const upstreamRes = await fetch(upstream, {
+          method: req.method,
+          headers,
+          body: ['GET', 'HEAD'].includes(req.method ?? 'GET') ? undefined : body,
+        });
+        res.statusCode = upstreamRes.status;
+        const responseContentType = upstreamRes.headers.get('content-type');
+        if (responseContentType) res.setHeader('content-type', responseContentType);
+        if (upstreamRes.body) {
+          const reader = upstreamRes.body.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            res.write(Buffer.from(value));
+          }
+        }
+        res.end();
+      } catch (error) {
+        this.writeJson(res, 502, {
+          error: {
+            code: 'gateway_unreachable',
+            message: `Hermes gateway proxy failed: ${error instanceof Error ? error.message : String(error)}`,
+          },
+        });
+      }
+      return;
+    }
+
     this.writeJson(res, 404, {
       error: {
         code: 'not_found',
