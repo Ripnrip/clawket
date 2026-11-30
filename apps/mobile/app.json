@@ -17,6 +17,12 @@
       "bundleIdentifier": "com.p697.clawket",
       "infoPlist": {
         "NSCameraUsageDescription": "Allow Clawket to use your camera to scan QR codes and take photos to send to AI.",
+        "NSLocalNetworkUsageDescription": "Clawket finds your Hermes host on Wi-Fi or Tailscale so pairing does not require typing a URL.",
+        "NSBonjourServices": ["_hermes._tcp"],
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true,
+          "NSAllowsLocalNetworking": true
+        },
         "NSPhotoLibraryAddUsageDescription": "Allow Clawket to save stats posters to your photo library.",
         "NSSpeechRecognitionUsageDescription": "Allow Clawket to transcribe your speech into chat messages.",
         "ITSAppUsesNonExemptEncryption": false,
@@ -33,7 +39,7 @@
         "UIPrefersShowingLanguageSettings": true
       },
       "appleTeamId": "C8TM82D73W",
-      "buildNumber": "260810004"
+      "buildNumber": "261130001"
     },
     "android": {
       "adaptiveIcon": {

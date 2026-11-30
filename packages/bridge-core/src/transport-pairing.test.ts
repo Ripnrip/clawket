@@ -18,6 +18,7 @@ const {
   isCgnat,
   detectInterfaceIp,
   isPairingTransport,
+  buildPhonePairingUrls,
 } = await import('./transport-pairing.js');
 
 describe('transport-pairing', () => {
@@ -155,6 +156,34 @@ describe('transport-pairing', () => {
       [null, false],
     ])('%s -> %s', (input, expected) => {
       expect(isPairingTransport(input as unknown as string)).toBe(expected);
+    });
+  });
+
+  describe('buildPhonePairingUrls', () => {
+    it('uses wss + MagicDNS when Tailscale HTTPS is published', () => {
+      const urls = buildPhonePairingUrls({
+        transport: 'tailscale',
+        publicHost: '100.89.167.39',
+        port: 4319,
+        token: 'secret',
+        magicDns: 'studio.capybara-loggerhead.ts.net.',
+        httpsPort: 8644,
+      });
+      expect(urls.httpUrl).toBe('https://studio.capybara-loggerhead.ts.net:8644');
+      expect(urls.wsUrl).toBe(
+        'wss://studio.capybara-loggerhead.ts.net:8644/v1/hermes/ws?token=secret',
+      );
+    });
+
+    it('falls back to cleartext LAN URLs without HTTPS', () => {
+      const urls = buildPhonePairingUrls({
+        transport: 'local',
+        publicHost: '192.168.10.191',
+        port: 4319,
+        token: 'secret',
+      });
+      expect(urls.httpUrl).toBe('http://192.168.10.191:4319');
+      expect(urls.wsUrl).toBe('ws://192.168.10.191:4319/v1/hermes/ws?token=secret');
     });
   });
 });

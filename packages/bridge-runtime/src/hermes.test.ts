@@ -1913,3 +1913,44 @@ describe('HermesLocalBridge history metadata', () => {
     expect((bridge as any).activeRuns.size).toBe(0);
   });
 });
+
+describe('HermesLocalBridge API key resolution', () => {
+  const previousApiKey = process.env.API_SERVER_KEY;
+
+  afterEach(() => {
+    if (previousApiKey === undefined) {
+      delete process.env.API_SERVER_KEY;
+    } else {
+      process.env.API_SERVER_KEY = previousApiKey;
+    }
+  });
+
+  it('loads API_SERVER_KEY from hermes home .env when unset in options and env', async () => {
+    delete process.env.API_SERVER_KEY;
+    const hermesHomePath = await createHermesHomePath();
+    await writeFile(join(hermesHomePath, '.env'), 'API_SERVER_KEY=from-dotenv-file\n', 'utf8');
+
+    const bridge = new HermesLocalBridge({
+      hermesHomePath,
+      sessionStorePath: await createSessionStorePath(),
+      startHermesIfNeeded: false,
+    });
+
+    expect((bridge as any).apiKey).toBe('from-dotenv-file');
+  });
+
+  it('prefers an explicit apiKey over env and dotenv', async () => {
+    process.env.API_SERVER_KEY = 'from-env';
+    const hermesHomePath = await createHermesHomePath();
+    await writeFile(join(hermesHomePath, '.env'), 'API_SERVER_KEY=from-dotenv-file\n', 'utf8');
+
+    const bridge = new HermesLocalBridge({
+      hermesHomePath,
+      apiKey: 'from-option',
+      sessionStorePath: await createSessionStorePath(),
+      startHermesIfNeeded: false,
+    });
+
+    expect((bridge as any).apiKey).toBe('from-option');
+  });
+});

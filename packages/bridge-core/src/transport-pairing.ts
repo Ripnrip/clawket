@@ -223,3 +223,46 @@ export function buildTransportWsUrl(host: string, port: number, token: string): 
 export function buildTransportHttpUrl(host: string, port: number): string {
   return `http://${host}:${port}`;
 }
+
+/**
+ * iOS App Transport Security rejects cleartext `ws://` on a phone.
+ * When Tailscale Serve is publishing HTTPS for the bridge, emit `wss://`
+ * against MagicDNS so Hermes / Habitat / Clawket can scan one QR.
+ */
+export function buildPhonePairingUrls(input: {
+  transport: PairingTransport;
+  publicHost: string;
+  port: number;
+  token: string;
+  magicDns?: string | null;
+  httpsPort?: number | null;
+}): { httpUrl: string; wsUrl: string } {
+  const httpsPort = input.httpsPort && input.httpsPort > 0 ? input.httpsPort : null;
+  if (input.transport === 'tailscale' && httpsPort) {
+    const host = (input.magicDns?.replace(/\.$/, '') || input.publicHost).trim();
+    return {
+      httpUrl: `https://${host}:${httpsPort}`,
+      wsUrl: `wss://${host}:${httpsPort}/v1/hermes/ws?token=${encodeURIComponent(input.token)}`,
+    };
+  }
+  return {
+    httpUrl: buildTransportHttpUrl(input.publicHost, input.port),
+    wsUrl: buildTransportWsUrl(input.publicHost, input.port, input.token),
+  };
+}
+
+/** MagicDNS name for this node (`studio.tailnet.ts.net`), or null. */
+export function detectTailscaleMagicDns(): string | null {
+  try {
+    const output = execFileSync('tailscale', ['status', '--json'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 4000,
+    });
+    const parsed = JSON.parse(output) as { Self?: { DNSName?: string } };
+    const name = parsed.Self?.DNSName?.replace(/\.$/, '').trim();
+    return name && name.includes('.') ? name : null;
+  } catch {
+    return null;
+  }
+}

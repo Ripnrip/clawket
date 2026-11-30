@@ -344,4 +344,30 @@ describe('parseQRPayload', () => {
       expect(result?.transportKind).toBe('relay');
     });
   });
+
+  describe('Hermes deep links', () => {
+    it('unwraps clawket://hermes-pair onto the same local payload', () => {
+      const json = JSON.stringify({
+        version: 1,
+        kind: 'clawket_hermes_local',
+        mode: 'hermes',
+        transport: 'tailscale',
+        url: 'wss://studio.example.ts.net:8644/v1/hermes/ws?token=abc',
+        hermes: { bridgeUrl: 'https://studio.example.ts.net:8644', displayName: 'Hermes' },
+      });
+      const result = parseQRPayload(`clawket://hermes-pair?payload=${encodeURIComponent(json)}`);
+      expect(result?.backendKind).toBe('hermes');
+      expect(result?.transportKind).toBe('tailscale');
+      expect(result?.url).toContain('wss://studio.example.ts.net:8644');
+    });
+
+    it('parses hermes://pair with an explicit WebSocket path', () => {
+      const result = parseQRPayload(
+        'hermes://pair?v=1&scheme=https&host=studio.example.ts.net&port=8644&token=abc&transport=tailscale&ws=/v1/hermes/ws',
+      );
+      expect(result?.backendKind).toBe('hermes');
+      expect(result?.hermes?.bridgeUrl).toBe('https://studio.example.ts.net:8644');
+      expect(result?.url).toBe('wss://studio.example.ts.net:8644/v1/hermes/ws?token=abc');
+    });
+  });
 });

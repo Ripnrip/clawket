@@ -359,5 +359,61 @@ export function parseQRPayload(raw: string): QRScanResult | null {
     }
   }
 
+  const deepLink = parseHermesPairDeepLink(trimmed);
+  if (deepLink) return deepLink;
+
+  return null;
+}
+
+function parseHermesPairDeepLink(trimmed: string): QRScanResult | null {
+  if (trimmed.startsWith('clawket://') || trimmed.startsWith('clawket:')) {
+    try {
+      const url = new URL(trimmed);
+      if (url.hostname.toLowerCase() !== 'hermes-pair') return null;
+      const payload = url.searchParams.get('payload');
+      if (!payload) return null;
+      return parseQRPayload(payload);
+    } catch {
+      return null;
+    }
+  }
+  if (trimmed.startsWith('hermes://pair')) {
+    try {
+      const url = new URL(trimmed);
+      const host = (url.searchParams.get('host') ?? '').trim();
+      const token = (url.searchParams.get('token') ?? '').trim();
+      if (!host || !token) return null;
+      const scheme = (url.searchParams.get('scheme') ?? 'https').toLowerCase();
+      const https = scheme === 'https' || scheme === 'wss';
+      const port = Number(url.searchParams.get('port') ?? (https ? 443 : 4319));
+      const wsPath = (url.searchParams.get('ws') ?? '/v1/hermes/ws').trim() || '/v1/hermes/ws';
+      const wsScheme = https ? 'wss' : 'ws';
+      const httpScheme = https ? 'https' : 'http';
+      const transportRaw = (url.searchParams.get('transport') ?? 'tailscale').trim();
+      const transportKind: GatewayTransportKind =
+        transportRaw === 'local'
+        || transportRaw === 'tailscale'
+        || transportRaw === 'bonjour'
+        || transportRaw === 'multipeer'
+        || transportRaw === 'relay'
+        || transportRaw === 'cloudflare'
+        || transportRaw === 'custom'
+          ? transportRaw
+          : 'tailscale';
+      return {
+        url: `${wsScheme}://${host}:${port}${wsPath.startsWith('/') ? wsPath : `/${wsPath}`}?token=${encodeURIComponent(token)}`,
+        token,
+        backendKind: 'hermes',
+        transportKind,
+        mode: 'hermes',
+        hermes: {
+          bridgeUrl: `${httpScheme}://${host}:${port}`,
+          displayName: (url.searchParams.get('label') ?? '').trim() || undefined,
+        },
+      };
+    } catch {
+      return null;
+    }
+  }
   return null;
 }
